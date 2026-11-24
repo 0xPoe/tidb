@@ -91,6 +91,7 @@ type Handle struct {
 type AnalyzeHandle struct {
 	util.GoroutinePool
 	types.PhysicalTableStatsGetter
+	types.AnalyzeVersionChecker
 	types.StatsCacheLoader
 	types.StatsMetaReader
 	types.AnalyzeResultSaver
@@ -233,6 +234,7 @@ func NewHandle(
 		analyzeHandle: &AnalyzeHandle{
 			GoroutinePool:            statsPool,
 			PhysicalTableStatsGetter: tableStats,
+			AnalyzeVersionChecker:    tableStatsVersionChecker{getter: tableStats},
 			StatsCacheLoader:         statsCache,
 			StatsMetaReader:          readWriter,
 			AnalyzeResultSaver:       readWriter,
