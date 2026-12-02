@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	goerrors "errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -316,8 +317,10 @@ func submitTask(ctx context.Context, taskKey, keyspace string, meta []byte) (*pr
 	// The task asks for one slot whatever the build concurrency of its statement
 	// is: the scan and the sampling of ANALYZE, most of its work, run in TiKV.
 	// A statement has no checkpoint, so a preempted subtask loses all its work.
+	// DO NOT MERGE: /tmp/daa-preemptible on the submitting node lets other tasks preempt the task, as before.
+	_, statErr := os.Stat("/tmp/daa-preemptible")
 	task, err := handle.SubmitTaskWithExtraParams(ctx, taskKey, proto.AutoAnalyze, keyspace, 1, targetScope(), 1,
-		proto.ExtraParams{NonPreemptible: true}, meta)
+		proto.ExtraParams{NonPreemptible: statErr != nil}, meta)
 	if err != nil {
 		// The task may have been created, do not leave it running unobserved.
 		if cancelErr := handle.CancelTask(ctx, taskKey); cancelErr != nil {
