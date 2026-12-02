@@ -315,7 +315,9 @@ func activeTask(ctx context.Context, taskMgr *storage.TaskManager, keyPrefix str
 func submitTask(ctx context.Context, taskKey, keyspace string, meta []byte) (*proto.TaskBase, error) {
 	// The task asks for one slot whatever the build concurrency of its statement
 	// is: the scan and the sampling of ANALYZE, most of its work, run in TiKV.
-	task, err := handle.SubmitTask(ctx, taskKey, proto.AutoAnalyze, keyspace, 1, targetScope(), 1, meta)
+	// A statement has no checkpoint, so a preempted subtask loses all its work.
+	task, err := handle.SubmitTaskWithExtraParams(ctx, taskKey, proto.AutoAnalyze, keyspace, 1, targetScope(), 1,
+		proto.ExtraParams{NonPreemptible: true}, meta)
 	if err != nil {
 		// The task may have been created, do not leave it running unobserved.
 		if cancelErr := handle.CancelTask(ctx, taskKey); cancelErr != nil {
