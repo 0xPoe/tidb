@@ -81,6 +81,8 @@ func (pq *AnalysisPriorityQueue) HandleDDLEvent(_ context.Context, sctx sessionc
 		err = pq.handleRemovePartitioningEvent(sctx, event)
 	case model.ActionDropSchema:
 		err = pq.handleDropSchemaEvent(sctx, event)
+	case model.ActionAlterTableStatsOptions, model.ActionModifySchemaStatsSettings:
+		pq.handleSettingsEvent(event)
 	default:
 		// Ignore other DDL events.
 	}
@@ -142,7 +144,7 @@ func (pq *AnalysisPriorityQueue) recreateAndPushJob(
 	if err != nil {
 		return errors.Trace(err)
 	}
-	jobFactory := NewAnalysisJobFactory(sctx, autoAnalyzeRatio, currentTs)
+	jobFactory := pq.newJobFactory(sctx, sctx.GetLatestInfoSchema().(infoschema.InfoSchema), autoAnalyzeRatio, currentTs)
 	is := sctx.GetLatestInfoSchema().(infoschema.InfoSchema)
 	job := pq.tryCreateJob(is, stats, pruneMode, jobFactory, lockedTables)
 	return pq.pushWithoutLock(job)
@@ -211,7 +213,7 @@ func (pq *AnalysisPriorityQueue) handleAddIndexEvent(
 	if err != nil {
 		return errors.Trace(err)
 	}
-	jobFactory := NewAnalysisJobFactory(sctx, autoAnalyzeRatio, currentTs)
+	jobFactory := pq.newJobFactory(sctx, sctx.GetLatestInfoSchema().(infoschema.InfoSchema), autoAnalyzeRatio, currentTs)
 	is := sctx.GetLatestInfoSchema().(infoschema.InfoSchema)
 	pruneMode := variable.PartitionPruneMode(sctx.GetSessionVars().PartitionPruneMode.Load())
 	partitionInfo := tableInfo.GetPartitionInfo()
@@ -249,7 +251,8 @@ func (pq *AnalysisPriorityQueue) handleTruncateTableEvent(
 	_ sessionctx.Context,
 	event *notifier.SchemaChangeEvent,
 ) error {
-	_, droppedTableInfo := event.GetTruncateTableInfo()
+	newTableInfo, droppedTableInfo := event.GetTruncateTableInfo()
+	pq.settings.MoveTable(droppedTableInfo.ID, newTableInfo.ID)
 
 	// For non-partitioned tables or dynamic partitioned tables.
 	err := pq.getAndDeleteJob(droppedTableInfo.ID)
@@ -276,6 +279,7 @@ func (pq *AnalysisPriorityQueue) handleDropTableEvent(
 	event *notifier.SchemaChangeEvent,
 ) error {
 	droppedTableInfo := event.GetDropTableInfo()
+	pq.settings.DropTable(droppedTableInfo.ID)
 
 	// For non-partitioned tables or dynamic partitioned tables.
 	err := pq.getAndDeleteJob(droppedTableInfo.ID)

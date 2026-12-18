@@ -2569,3 +2569,37 @@ func GetDefaultTxnAssertionLevel() string {
 	}
 	return AssertionOffStr
 }
+
+// PoC switches for per-table and per-database statistics settings.
+const (
+	// TiDBPoCStatsOptSource selects where the settings are stored and how the queue learns about them.
+	TiDBPoCStatsOptSource = "tidb_poc_statsopt_source"
+	// TiDBPoCStatsOptTrigger selects the trigger formula.
+	TiDBPoCStatsOptTrigger = "tidb_poc_statsopt_trigger"
+	// TiDBPoCStatsOptPriority selects the priority formula.
+	TiDBPoCStatsOptPriority = "tidb_poc_statsopt_priority"
+	// TiDBPoCStatsOptDump selects the stats delta dump rule.
+	TiDBPoCStatsOptDump = "tidb_poc_statsopt_dump"
+)
+
+// PoC switch values.
+var (
+	PoCStatsOptSource   = atomic.NewString("none")
+	PoCStatsOptTrigger  = atomic.NewString("or")
+	PoCStatsOptPriority = atomic.NewString("raw")
+	PoCStatsOptDump     = atomic.NewString("default")
+)
+
+// PoC global defaults of the new auto analyze settings.
+const (
+	// TiDBPoCAutoAnalyzeMaxChanges is the global absolute trigger. 0 disables it.
+	TiDBPoCAutoAnalyzeMaxChanges = "tidb_poc_auto_analyze_max_changes"
+	// TiDBPoCAutoAnalyzeMinInterval is the global minimum interval in seconds between two auto analyzes of a table.
+	TiDBPoCAutoAnalyzeMinInterval = "tidb_poc_auto_analyze_min_interval"
+)
+
+// PoC global default values.
+var (
+	PoCAutoAnalyzeMaxChanges  = atomic.NewInt64(0)
+	PoCAutoAnalyzeMinInterval = atomic.NewInt64(0)
+)

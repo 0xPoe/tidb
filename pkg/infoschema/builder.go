@@ -81,6 +81,8 @@ func (b *Builder) ApplyDiff(m meta.Reader, diff *model.SchemaDiff) ([]int64, err
 		return applyRecoverSchema(b, m, diff)
 	case model.ActionModifySchemaCharsetAndCollate:
 		return nil, applyModifySchemaCharsetAndCollate(b, m, diff)
+	case model.ActionModifySchemaStatsSettings:
+		return nil, applyModifySchemaStatsSettings(b, m, diff)
 	case model.ActionModifySchemaDefaultPlacement:
 		return nil, applyModifySchemaDefaultPlacement(b, m, diff)
 	case model.ActionCreatePlacementPolicy:
@@ -848,6 +850,19 @@ func (b *Builder) applyModifySchemaCharsetAndCollate(m meta.Reader, diff *model.
 	newDbInfo := b.getSchemaAndCopyIfNecessary(di.Name.L)
 	newDbInfo.Charset = di.Charset
 	newDbInfo.Collate = di.Collate
+	return nil
+}
+
+func (b *Builder) applyModifySchemaStatsSettings(m meta.Reader, diff *model.SchemaDiff) error {
+	di, err := m.GetDatabase(diff.SchemaID)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if di == nil {
+		return ErrDatabaseNotExists.GenWithStackByArgs(fmt.Sprintf("(Schema ID %d)", diff.SchemaID))
+	}
+	newDbInfo := b.getSchemaAndCopyIfNecessary(di.Name.L)
+	newDbInfo.StatsSettings = di.StatsSettings
 	return nil
 }
 

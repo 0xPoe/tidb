@@ -296,6 +296,7 @@ func (s *Server) startHTTPServer() {
 		Name("StatsDump")
 	router.Handle("/stats/priority-queue", s.newStatsPriorityQueueHandler()).
 		Name("StatsPriorityQueue")
+	router.PathPrefix("/poc/statsopt/").Handler(s.newStatsOptPoCHandler())
 
 	router.Handle("/plan_replayer/dump/{filename}", s.newPlanReplayerHandler()).Name("PlanReplayerDump")
 	router.Handle("/extract_task/dump", s.newExtractServeHandler()).Name("ExtractTaskDump")
@@ -830,6 +831,18 @@ func (s *Server) newStatsHandler() *optimizor.StatsHandler {
 		panic("Failed to get domain")
 	}
 	return optimizor.NewStatsHandler(do)
+}
+
+func (s *Server) newStatsOptPoCHandler() *optimizor.StatsOptPoCHandler {
+	store, ok := s.driver.(*TiDBDriver)
+	if !ok {
+		panic("Illegal driver")
+	}
+	do, err := session.GetDomain(store.store)
+	if err != nil {
+		panic("Failed to get domain")
+	}
+	return optimizor.NewStatsOptPoCHandler(do)
 }
 
 func (s *Server) newStatsPriorityQueueHandler() *optimizor.StatsPriorityQueueHandler {

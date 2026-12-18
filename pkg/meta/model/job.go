@@ -141,6 +141,9 @@ const (
 	// ActionRecalculateStorageClassInterval is reserved for storage class interval recalculation.
 	ActionRecalculateStorageClassInterval ActionType = 96
 
+	// ActionModifySchemaStatsSettings changes the PoC per-database statistics settings.
+	ActionModifySchemaStatsSettings ActionType = 97
+
 	// range [200, 256) is reserved for a downstream fork
 )
 
@@ -237,6 +240,7 @@ var ActionMap = map[ActionType]string{
 	ActionDropMaterializedViewShadow:            "drop materialized view shadow table",
 	ActionAlterTableAffinityPolicy:              "alter table affinity policy",
 	ActionRecalculateStorageClassInterval:       "recalculate storage class interval",
+	ActionModifySchemaStatsSettings:             "modify schema stats settings",
 
 	// `ActionAlterTableAlterPartition` is removed and will never be used.
 	// Just left a tombstone here for compatibility.

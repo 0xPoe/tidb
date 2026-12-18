@@ -61,6 +61,8 @@ var BDRActionMap = map[DDLBDRType][]ActionType{
 		ActionCreateView,
 		ActionDropView,
 		ActionAlterTableAffinity,
+		ActionAlterTableStatsOptions,
+		ActionModifySchemaStatsSettings,
 	},
 	UnsafeDDL: {
 		ActionDropSchema,
@@ -103,7 +105,6 @@ var BDRActionMap = map[DDLBDRType][]ActionType{
 		ActionModifySchemaDefaultPlacement,
 		ActionAlterTablePlacement,
 		ActionAlterCacheTable,
-		ActionAlterTableStatsOptions,
 		ActionAlterNoCacheTable,
 		ActionMultiSchemaChange,
 		ActionFlashbackCluster,

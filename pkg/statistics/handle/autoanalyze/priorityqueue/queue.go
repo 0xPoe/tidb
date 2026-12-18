@@ -23,6 +23,7 @@ import (
 
 	"github.com/pingcap/errors"
 	"github.com/pingcap/failpoint"
+	"github.com/pingcap/tidb/pkg/ddl/notifier"
 	"github.com/pingcap/tidb/pkg/infoschema"
 	"github.com/pingcap/tidb/pkg/meta"
 	"github.com/pingcap/tidb/pkg/meta/metadef"
@@ -32,6 +33,7 @@ import (
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/statistics"
 	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/exec"
+	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/statsopt"
 	"github.com/pingcap/tidb/pkg/statistics/handle/lockstats"
 	statslogutil "github.com/pingcap/tidb/pkg/statistics/handle/logutil"
 	statstypes "github.com/pingcap/tidb/pkg/statistics/handle/types"
@@ -393,6 +395,11 @@ type AnalysisPriorityQueue struct {
 	statsCache StatsCache
 	tableStats statstypes.NonPseudoPhysicalTableStatsGetter
 	calculator *PriorityCalculator
+	// settings is the PoC per-table and per-database auto analyze settings. The queue lock guards it.
+	settings *statsopt.State
+	// deferred holds the job keys that wait for their minimum interval. Without DML they would
+	// not be checked again, so every DML fetch re-evaluates them. The queue lock guards it.
+	deferred map[int64]struct{}
 
 	wg util.WaitGroupWrapper
 
@@ -441,6 +448,8 @@ func NewAnalysisPriorityQueue(
 		statsCache: statsCache,
 		tableStats: tableStats,
 		calculator: NewPriorityCalculator(),
+		settings:   statsopt.NewState(),
+		deferred:   map[int64]struct{}{},
 	}
 
 	return queue
@@ -525,6 +534,7 @@ func (pq *AnalysisPriorityQueue) Rebuild() error {
 // NOTE: Please hold the lock before calling this function.
 func (pq *AnalysisPriorityQueue) rebuildWithoutLock(ctx context.Context) error {
 	pq.syncFields.inner = newHeap()
+	pq.deferred = map[int64]struct{}{}
 
 	// We need to fetch the next check version with offset before fetching all tables and building analysis jobs.
 	// Otherwise, we may miss some DML changes happened during the process because this operation takes time.
@@ -562,7 +572,12 @@ func (pq *AnalysisPriorityQueue) fetchAllTablesAndBuildAnalysisJobs(ctx context.
 		if err != nil {
 			return err
 		}
-		jobFactory := NewAnalysisJobFactory(sctx, autoAnalyzeRatio, currentTs)
+		// PoC: load the settings before the build, so the build uses them.
+		if _, err := pq.settings.Refresh(sctx, is); err != nil {
+			return errors.Trace(err)
+		}
+		pq.settings.BeginFullBuild(is)
+		jobFactory := pq.newJobFactory(sctx, is, autoAnalyzeRatio, currentTs)
 
 		// We need to check every partition of every table to see if it needs to be analyzed.
 		pushJobsForTable := func(tblInfo *model.TableInfo) error {
@@ -651,10 +666,12 @@ func (pq *AnalysisPriorityQueue) fetchAllTablesAndBuildAnalysisJobs(ctx context.
 					return nil
 				}
 				tableCount++
+				pq.settings.ObserveTableInfo(info)
 				return pushJobsForTable(info)
 			}); err != nil {
 			return errors.Trace(err)
 		}
+		pq.settings.EndFullBuild()
 		statslogutil.StatsLogger().Info("Fetched all tables", zap.Int("tableCount", tableCount), zap.Duration("duration", time.Since(start)))
 		// Add assertion to verify we've collected all tables by comparing with two different methods.
 		// The below one is way slower than the above one, so we only use it for verification.
@@ -797,7 +814,7 @@ func (pq *AnalysisPriorityQueue) ProcessDMLChanges() {
 			queueSamplerLogger().Info("Updating last fetch timestamp", zap.Uint64("new_max_version", newMaxVersion))
 			pq.syncFields.lastDMLUpdateFetchTimestamp = newMaxVersion
 		}
-		return nil
+		return pq.refreshSettingsWithoutLock(sctx, parameters, lockedTables, true)
 	}, statsutil.FlagWrapTxn); err != nil {
 		statslogutil.StatsErrVerboseSampleLogger().Error("Failed to process DML changes", zap.Error(err))
 	}
@@ -821,8 +838,8 @@ func (pq *AnalysisPriorityQueue) processTableStats(
 	if err != nil {
 		return errors.Trace(err)
 	}
-	jobFactory := NewAnalysisJobFactory(sctx, autoAnalyzeRatio, currentTs)
 	is := sctx.GetLatestInfoSchema().(infoschema.InfoSchema)
+	jobFactory := pq.newJobFactory(sctx, is, autoAnalyzeRatio, currentTs)
 	pruneMode := variable.PartitionPruneMode(sctx.GetSessionVars().PartitionPruneMode.Load())
 
 	var job AnalysisJob
@@ -1157,8 +1174,34 @@ func (pq *AnalysisPriorityQueue) Pop() (AnalysisJob, error) {
 		return nil, errors.New(notInitializedErrMsg)
 	}
 
-	job, err := pq.syncFields.inner.pop()
-	if err != nil {
+	if _, err := pq.syncFields.inner.peek(); err != nil {
+		return nil, errors.Trace(err)
+	}
+	// PoC: apply the newest settings before a job starts, so a table that was just
+	// turned off is not analyzed. A failed refresh keeps the last snapshot.
+	var job AnalysisJob
+	if err := statsutil.CallWithSCtx(pq.pool.SPool(), func(sctx sessionctx.Context) error {
+		parameters := exec.GetAutoAnalyzeParameters(sctx)
+		lockedTables, err := lockstats.QueryLockedTables(statsutil.StatsCtx, sctx)
+		if err != nil {
+			return err
+		}
+		if err := pq.refreshSettingsWithoutLock(sctx, parameters, lockedTables, false); err != nil {
+			statslogutil.StatsErrVerboseSampleLogger().Warn("Failed to refresh settings before pop", zap.Error(err))
+		}
+		is := sctx.GetLatestInfoSchema().(infoschema.InfoSchema)
+		global := statsopt.Global(exec.ParseAutoAnalyzeRatio(parameters[vardef.TiDBAutoAnalyzeRatio]))
+		for {
+			j, err := pq.syncFields.inner.pop()
+			if err != nil {
+				return errors.Trace(err)
+			}
+			if pq.settings.Resolve(is, j.GetTableID(), global).AutoAnalyze {
+				job = j
+				return nil
+			}
+		}
+	}, statsutil.FlagWrapTxn); err != nil {
 		return nil, errors.Trace(err)
 	}
 	pq.syncFields.runningJobs[job.GetTableID()] = struct{}{}
@@ -1299,4 +1342,153 @@ func (pq *AnalysisPriorityQueue) resetSyncFields() {
 
 func isTableHandledByPriorityQueue(tblInfo *model.TableInfo) bool {
 	return !tblInfo.IsView() && tblInfo.MaterializedViewLog == nil
+}
+
+func (pq *AnalysisPriorityQueue) newJobFactory(sctx sessionctx.Context, is infoschema.InfoSchema, ratio float64, currentTs uint64) *AnalysisJobFactory {
+	global := statsopt.Global(ratio)
+	settings := pq.settings
+	return NewAnalysisJobFactory(sctx, ratio, currentTs).WithResolver(func(physicalID int64) statsopt.Effective {
+		return settings.Resolve(is, physicalID, global)
+	}).WithDeferred(func(physicalID int64) {
+		pq.deferred[physicalID] = struct{}{}
+	})
+}
+
+// SettingsStats returns the PoC refresh stats of the owner's view.
+func (pq *AnalysisPriorityQueue) SettingsStats() statsopt.RefreshStats {
+	return pq.settings.Stats()
+}
+
+// handleSettingsEvent applies a PoC settings event (ddl_event source).
+func (pq *AnalysisPriorityQueue) handleSettingsEvent(event *notifier.SchemaChangeEvent) {
+	switch event.GetType() {
+	case model.ActionAlterTableStatsOptions:
+		pq.settings.HandleTableEvent(event.GetAlterTableStatsSettingsInfo())
+	case model.ActionModifySchemaStatsSettings:
+		dbID, st := event.GetModifySchemaStatsSettingsInfo()
+		pq.settings.HandleDBEvent(dbID, st)
+	}
+}
+
+// refreshSettingsWithoutLock loads the newest settings and re-evaluates the tables whose
+// effective setting can have changed. It reads only memory, except for the TableInfo of a
+// table that newly needs a job, the same as the DML path.
+// NOTE: Please hold the lock before calling this function.
+func (pq *AnalysisPriorityQueue) refreshSettingsWithoutLock(
+	sctx sessionctx.Context,
+	parameters map[string]string,
+	lockedTables map[int64]struct{},
+	allowRebuild bool,
+) error {
+	is := sctx.GetLatestInfoSchema().(infoschema.InfoSchema)
+	changes, err := pq.settings.Refresh(sctx, is)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if changes.NeedFullBuild {
+		if !allowRebuild {
+			return nil
+		}
+		return errors.Trace(pq.rebuildWithoutLock(pq.ctx))
+	}
+	if changes.Empty() && len(pq.deferred) == 0 {
+		return nil
+	}
+	start := time.Now()
+	autoAnalyzeRatio := exec.ParseAutoAnalyzeRatio(parameters[vardef.TiDBAutoAnalyzeRatio])
+	currentTs, err := statsutil.GetStartTS(sctx)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	jobFactory := pq.newJobFactory(sctx, is, autoAnalyzeRatio, currentTs)
+	pruneMode := variable.PartitionPruneMode(sctx.GetSessionVars().PartitionPruneMode.Load())
+	reevaluated := 0
+	if allowRebuild && len(pq.deferred) > 0 {
+		deferred := pq.deferred
+		pq.deferred = map[int64]struct{}{}
+		for id := range deferred {
+			if stats, ok := pq.statsCache.Get(id); ok {
+				reevaluated++
+				pq.reevaluateWithoutLock(is, stats, pruneMode, jobFactory, lockedTables)
+			}
+		}
+	}
+	if changes.Empty() {
+		pq.settings.RecordReevaluation(reevaluated, time.Since(start))
+		return nil
+	}
+	for _, stats := range pq.statsCache.Values() {
+		physicalID := stats.PhysicalID
+		tableID := physicalID
+		isPartition := false
+		if tid, ok := is.TableIDByPartitionID(physicalID); ok {
+			tableID, isPartition = tid, true
+		}
+		_, hit := changes.Tables[tableID]
+		if !hit && len(changes.DBs) > 0 {
+			if item, ok := is.TableItemByID(tableID); ok {
+				if db, ok := is.SchemaByName(item.DBName); ok {
+					_, hit = changes.DBs[db.ID]
+				}
+			}
+		}
+		if !hit {
+			continue
+		}
+		// A dynamic partitioned table has one job, keyed by the table. A static one has one job per partition.
+		if isPartition == (pruneMode != variable.Static) {
+			continue
+		}
+		reevaluated++
+		pq.reevaluateWithoutLock(is, stats, pruneMode, jobFactory, lockedTables)
+	}
+	pq.settings.RecordReevaluation(reevaluated, time.Since(start))
+	return nil
+}
+
+func (pq *AnalysisPriorityQueue) reevaluateWithoutLock(
+	is infoschema.InfoSchema,
+	stats *statistics.Table,
+	pruneMode variable.PartitionPruneMode,
+	jobFactory *AnalysisJobFactory,
+	lockedTables map[int64]struct{},
+) {
+	oldJob, hasJob, _ := pq.syncFields.inner.getByKey(stats.PhysicalID)
+	deleteOld := func() {
+		if hasJob {
+			if err := pq.syncFields.inner.delete(oldJob); err != nil {
+				statslogutil.StatsErrVerboseSampleLogger().Error("Failed to delete job", zap.Error(err))
+			}
+		}
+	}
+	if !stats.IsEligibleForAnalysis() {
+		deleteOld()
+		return
+	}
+	if hasJob && !IsDynamicPartitionedTableAnalysisJob(oldJob) {
+		change := jobFactory.CalculateChangePercentage(stats)
+		if change == 0 && !oldJob.HasNewlyAddedIndex() {
+			deleteOld()
+			return
+		}
+		indicators := oldJob.GetIndicators()
+		indicators.ChangePercentage = change
+		oldJob.SetIndicators(indicators)
+		if err := pq.pushWithoutLock(oldJob); err != nil {
+			statslogutil.StatsErrVerboseSampleLogger().Error("Failed to push job", zap.Error(err))
+		}
+		return
+	}
+	// No job yet: a cheap check on the stats first, so most tables need no TableInfo.
+	if !hasJob && jobFactory.CalculateChangePercentage(stats) == 0 {
+		return
+	}
+	job := pq.tryCreateJob(is, stats, pruneMode, jobFactory, lockedTables)
+	if job == nil {
+		deleteOld()
+		return
+	}
+	if err := pq.pushWithoutLock(job); err != nil {
+		statslogutil.StatsErrVerboseSampleLogger().Error("Failed to push job", zap.Error(err))
+	}
 }

@@ -16,6 +16,7 @@ package context
 
 import (
 	stdctx "context"
+	"os"
 
 	"github.com/pingcap/tidb/pkg/ddl/placement"
 	"github.com/pingcap/tidb/pkg/meta/model"
@@ -81,9 +82,20 @@ var AffinityAttribute SpecialAttributeFilter = func(t *model.TableInfo) bool {
 	return t.Affinity != nil
 }
 
+// StatsSettingsAttribute is the PoC filter for tables with auto analyze settings.
+var StatsSettingsAttribute SpecialAttributeFilter = func(t *model.TableInfo) bool {
+	return t.StatsSettings.HasWhenFields()
+}
+
+// pocStatsSettingsResident keeps tables with auto analyze settings resident in infoschema v2.
+// The ddl_resident source needs it. It is read once at startup, because the resident set
+// is built when tables are loaded. Set TIDB_POC_STATSOPT_RESIDENT=0 to turn it off.
+var pocStatsSettingsResident = os.Getenv("TIDB_POC_STATSOPT_RESIDENT") != "0"
+
 // HasSpecialAttributes checks if a table has any special attributes.
 func HasSpecialAttributes(t *model.TableInfo) bool {
-	return TTLAttribute(t) || TiFlashAttribute(t) || PlacementPolicyAttribute(t) || PartitionAttribute(t) || TableLockAttribute(t) || AffinityAttribute(t)
+	return TTLAttribute(t) || TiFlashAttribute(t) || PlacementPolicyAttribute(t) || PartitionAttribute(t) || TableLockAttribute(t) || AffinityAttribute(t) ||
+		(pocStatsSettingsResident && StatsSettingsAttribute(t))
 }
 
 // AllSpecialAttribute marks a model.TableInfo with any special attributes.

@@ -1333,6 +1333,8 @@ var checkAttributesInOrder = []MustLoadFilterAttr{
 	{Attr: `"tiflash_replica":null`, LoadIfMissing: true},
 	{Attr: `"temp_table_type":0`, LoadIfMissing: true},
 	{Attr: `"policy_ref_info":null`, LoadIfMissing: true},
+	// PoC: tables with auto analyze settings are resident, so a full load must read them.
+	{Attr: `"stats_settings":{`, LoadIfMissing: false},
 	{Attr: `"ttl_info":null`, LoadIfMissing: true},
 	{Attr: `"affinity":{`, LoadIfMissing: false},
 }

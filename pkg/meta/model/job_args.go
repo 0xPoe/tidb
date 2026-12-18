@@ -1141,6 +1141,25 @@ func (a *AlterTTLInfoArgs) decodeV1(job *Job) error {
 	return errors.Trace(job.decodeArgs(&a.TTLInfo, &a.TTLEnable, &a.TTLCronJobSchedule))
 }
 
+// StatsSettingsArgs is the arguments of the PoC table and database stats settings jobs.
+// The settings replace the old ones as a whole.
+type StatsSettingsArgs struct {
+	Settings *StatsSettings `json:"settings,omitempty"`
+}
+
+func (a *StatsSettingsArgs) getArgsV1(*Job) []any {
+	return []any{a.Settings}
+}
+
+func (a *StatsSettingsArgs) decodeV1(job *Job) error {
+	return errors.Trace(job.decodeArgs(&a.Settings))
+}
+
+// GetStatsSettingsArgs gets the args of the PoC stats settings jobs.
+func GetStatsSettingsArgs(job *Job) (*StatsSettingsArgs, error) {
+	return getOrDecodeArgs[*StatsSettingsArgs](&StatsSettingsArgs{}, job)
+}
+
 // GetAlterTTLInfoArgs gets the args for alter ttl info job.
 func GetAlterTTLInfoArgs(job *Job) (*AlterTTLInfoArgs, error) {
 	return getOrDecodeArgs[*AlterTTLInfoArgs](&AlterTTLInfoArgs{}, job)

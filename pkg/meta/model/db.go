@@ -33,6 +33,8 @@ type DBInfo struct {
 	PlacementPolicyRef *PolicyRefInfo   `json:"policy_ref_info"`
 	TableName2ID       map[string]int64 `json:"-"`
 	ReadOnly           bool             `json:"read_only"`
+	// StatsSettings holds the PoC per-database statistics settings.
+	StatsSettings *StatsSettings `json:"stats_settings,omitempty"`
 }
 
 // Clone clones DBInfo.

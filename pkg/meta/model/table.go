@@ -211,6 +211,9 @@ type TableInfo struct {
 	// StatsOptions is used when do analyze/auto-analyze for each table
 	StatsOptions *StatsOptions `json:"stats_options"`
 
+	// StatsSettings holds the PoC per-table statistics settings. Nil means inherit all.
+	StatsSettings *StatsSettings `json:"stats_settings,omitempty"`
+
 	ExchangePartitionInfo *ExchangePartitionInfo `json:"exchange_partition_info"`
 
 	TTLInfo *TTLInfo `json:"ttl_info"`
@@ -1581,6 +1584,31 @@ type StatsOptions struct {
 	Buckets      uint64           `json:"buckets"`
 	TopN         uint64           `json:"topn"`
 	Concurrency  uint             `json:"concurrency"`
+}
+
+// StatsSettings holds per-table or per-database statistics settings (PoC).
+// A nil field means the value is inherited from the next level.
+type StatsSettings struct {
+	AutoAnalyze            *bool    `json:"auto_analyze,omitempty"`
+	AutoAnalyzeRatio       *float64 `json:"auto_analyze_ratio,omitempty"`
+	AutoAnalyzeMaxChanges  *int64   `json:"auto_analyze_max_changes,omitempty"`
+	AutoAnalyzeMinInterval *int64   `json:"auto_analyze_min_interval,omitempty"`
+	Policy                 string   `json:"policy,omitempty"`
+	Buckets                *uint64  `json:"buckets,omitempty"`
+	TopN                   *uint64  `json:"topn,omitempty"`
+	SampleNum              *uint64  `json:"sample_num,omitempty"`
+	SampleRate             *float64 `json:"sample_rate,omitempty"`
+}
+
+// HasWhenFields reports whether a field that the auto analyze queue reads is set.
+func (s *StatsSettings) HasWhenFields() bool {
+	return s != nil && (s.AutoAnalyze != nil || s.AutoAnalyzeRatio != nil ||
+		s.AutoAnalyzeMaxChanges != nil || s.AutoAnalyzeMinInterval != nil || s.Policy != "")
+}
+
+// IsEmpty reports whether no field is set.
+func (s *StatsSettings) IsEmpty() bool {
+	return s == nil || (!s.HasWhenFields() && s.Buckets == nil && s.TopN == nil && s.SampleNum == nil && s.SampleRate == nil)
 }
 
 // NewStatsOptions creates a new StatsOptions.

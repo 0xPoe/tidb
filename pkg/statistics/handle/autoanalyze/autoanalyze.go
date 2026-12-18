@@ -32,6 +32,7 @@ import (
 	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/exec"
 	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/priorityqueue"
 	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/refresher"
+	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/statsopt"
 	statslogutil "github.com/pingcap/tidb/pkg/statistics/handle/logutil"
 	statstypes "github.com/pingcap/tidb/pkg/statistics/handle/types"
 	statsutil "github.com/pingcap/tidb/pkg/statistics/handle/util"
@@ -303,6 +304,11 @@ func (sa *Analyzer) HandleAutoAnalyze() (analyzed bool) {
 // GetPriorityQueueSnapshot returns the stats priority queue snapshot.
 func (sa *Analyzer) GetPriorityQueueSnapshot() (statstypes.PriorityQueueSnapshot, error) {
 	return sa.refresher.GetPriorityQueueSnapshot()
+}
+
+// PoCSettingsStats returns the PoC refresh stats of the owner's settings view.
+func (sa *Analyzer) PoCSettingsStats() statsopt.RefreshStats {
+	return sa.refresher.PoCSettingsStats()
 }
 
 // ClosePriorityQueue closes the stats priority queue if initialized.

@@ -152,7 +152,7 @@ var actionTraits = [256]actionTrait{
 	ActionModifySchemaDefaultPlacement:          activeActionTrait(reorgNever, rollbackAtStateNone),
 	ActionAlterTablePlacement:                   activeActionTrait(reorgNever, rollbackAlways),
 	ActionAlterCacheTable:                       activeActionTrait(reorgNever, rollbackAlways),
-	ActionAlterTableStatsOptions:                {lifecycle: actionLifecycleReserved},
+	ActionAlterTableStatsOptions:                activeActionTrait(reorgNever, rollbackAlways),
 	ActionAlterNoCacheTable:                     activeActionTrait(reorgNever, rollbackAlways),
 	ActionCreateTables:                          activeActionTrait(reorgNever, rollbackAlways),
 	ActionMultiSchemaChange:                     activeActionTrait(reorgSubJobs, rollbackMultiSchemaChange),
@@ -190,6 +190,7 @@ var actionTraits = [256]actionTrait{
 	ActionDropMaterializedViewShadow:            activeActionTrait(reorgNever, rollbackAtStatePublic),
 	ActionAlterTableAffinityPolicy:              activeActionTrait(reorgNever, rollbackAlways),
 	ActionRecalculateStorageClassInterval:       activeActionTrait(reorgNever, rollbackAlways),
+	ActionModifySchemaStatsSettings:             activeActionTrait(reorgNever, rollbackAtStateNone),
 }
 
 // IsActive reports whether tp is an executable DDL action handled by DDL workers.

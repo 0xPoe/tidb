@@ -1784,6 +1784,29 @@ func applyModifySchemaCharsetAndCollate(b *Builder, m meta.Reader, diff *model.S
 	return b.applyModifySchemaCharsetAndCollate(m, diff)
 }
 
+func applyModifySchemaStatsSettings(b *Builder, m meta.Reader, diff *model.SchemaDiff) error {
+	if b.enableV2 {
+		return b.applyModifySchemaStatsSettingsV2(m, diff)
+	}
+	return b.applyModifySchemaStatsSettings(m, diff)
+}
+
+func (b *Builder) applyModifySchemaStatsSettingsV2(m meta.Reader, diff *model.SchemaDiff) error {
+	di, err := m.GetDatabase(diff.SchemaID)
+	if err != nil {
+		return errors.Trace(err)
+	}
+	if di == nil {
+		return ErrDatabaseNotExists.GenWithStackByArgs(fmt.Sprintf("(Schema ID %d)", diff.SchemaID))
+	}
+	oldDBInfo, _ := b.infoschemaV2.SchemaByID(diff.SchemaID)
+	newDBInfo := oldDBInfo.Clone()
+	newDBInfo.StatsSettings = di.StatsSettings
+	b.infoschemaV2.deleteDB(di, diff.Version)
+	b.infoschemaV2.addDB(diff.Version, newDBInfo)
+	return nil
+}
+
 func applyModifySchemaDefaultPlacement(b *Builder, m meta.Reader, diff *model.SchemaDiff) error {
 	if b.enableV2 {
 		return b.applyModifySchemaDefaultPlacementV2(m, diff)

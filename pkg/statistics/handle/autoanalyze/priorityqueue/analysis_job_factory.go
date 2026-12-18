@@ -15,11 +15,14 @@
 package priorityqueue
 
 import (
+	"math"
 	"time"
 
 	"github.com/pingcap/tidb/pkg/meta/model"
 	"github.com/pingcap/tidb/pkg/sessionctx"
+	"github.com/pingcap/tidb/pkg/sessionctx/vardef"
 	"github.com/pingcap/tidb/pkg/statistics"
+	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/statsopt"
 	statstypes "github.com/pingcap/tidb/pkg/statistics/handle/types"
 	"github.com/pingcap/tidb/pkg/statistics/handle/util"
 	"github.com/pingcap/tidb/pkg/util/intest"
@@ -41,6 +44,41 @@ type AnalysisJobFactory struct {
 	autoAnalyzeRatio float64
 	// The current TSO.
 	currentTs uint64
+	// resolve returns the PoC effective auto analyze setting of a physical table.
+	resolve func(physicalID int64) statsopt.Effective
+	// deferred records a table that needs an analyze but waits for its minimum interval.
+	deferred func(physicalID int64)
+}
+
+// WithDeferred sets the callback for tables held back by the minimum interval.
+func (f *AnalysisJobFactory) WithDeferred(deferred func(physicalID int64)) *AnalysisJobFactory {
+	f.deferred = deferred
+	return f
+}
+
+func (f *AnalysisJobFactory) markDeferred(physicalID int64) {
+	if f.deferred != nil {
+		f.deferred(physicalID)
+	}
+}
+
+// WithResolver sets the PoC per-table setting resolver.
+func (f *AnalysisJobFactory) WithResolver(resolve func(physicalID int64) statsopt.Effective) *AnalysisJobFactory {
+	f.resolve = resolve
+	return f
+}
+
+func (f *AnalysisJobFactory) effective(physicalID int64) statsopt.Effective {
+	if f.resolve != nil {
+		return f.resolve(physicalID)
+	}
+	return statsopt.Global(f.autoAnalyzeRatio)
+}
+
+// tooSoon reports whether the PoC minimum interval blocks a threshold-based analyze.
+// Never-analyzed tables bypass it.
+func tooSoon(tblStats *statistics.Table, eff statsopt.Effective, sinceLast time.Duration) bool {
+	return eff.MinInterval > 0 && tblStats.IsAnalyzed() && sinceLast < eff.MinInterval
 }
 
 // NewAnalysisJobFactory creates a new AnalysisJobFactory.
@@ -60,6 +98,10 @@ func (f *AnalysisJobFactory) CreateNonPartitionedTableAnalysisJob(
 	if tblStats == nil || !tblStats.IsEligibleForAnalysis() {
 		return nil
 	}
+	eff := f.effective(tblStats.PhysicalID)
+	if !eff.AutoAnalyze {
+		return nil
+	}
 
 	requestedVersion := f.sctx.GetSessionVars().AnalyzeVersion
 	versionMatches := f.analyzeVersionMatches(tblStats)
@@ -68,6 +110,10 @@ func (f *AnalysisJobFactory) CreateNonPartitionedTableAnalysisJob(
 	tableSize := f.CalculateTableSize(tblStats)
 	lastAnalysisDuration := f.GetTableLastAnalyzeDuration(tblStats)
 	indexes := f.CheckIndexesNeedAnalyze(tblInfo, tblStats)
+	if changePercentage > 0 && tooSoon(tblStats, eff, lastAnalysisDuration) {
+		changePercentage = 0
+		f.markDeferred(tblStats.PhysicalID)
+	}
 
 	// No need to analyze.
 	// We perform a separate check because users may set the auto analyze ratio to 0,
@@ -96,6 +142,10 @@ func (f *AnalysisJobFactory) CreateStaticPartitionAnalysisJob(
 	if partitionStats == nil || !partitionStats.IsEligibleForAnalysis() {
 		return nil
 	}
+	eff := f.effective(partitionStats.PhysicalID)
+	if !eff.AutoAnalyze {
+		return nil
+	}
 
 	requestedVersion := f.sctx.GetSessionVars().AnalyzeVersion
 	versionMatches := f.analyzeVersionMatches(partitionStats)
@@ -104,6 +154,10 @@ func (f *AnalysisJobFactory) CreateStaticPartitionAnalysisJob(
 	tableSize := f.CalculateTableSize(partitionStats)
 	lastAnalysisDuration := f.GetTableLastAnalyzeDuration(partitionStats)
 	indexes := f.CheckIndexesNeedAnalyze(globalTblInfo, partitionStats)
+	if changePercentage > 0 && tooSoon(partitionStats, eff, lastAnalysisDuration) {
+		changePercentage = 0
+		f.markDeferred(partitionStats.PhysicalID)
+	}
 
 	// No need to analyze.
 	// We perform a separate check because users may set the auto analyze ratio to 0,
@@ -133,12 +187,20 @@ func (f *AnalysisJobFactory) CreateDynamicPartitionedTableAnalysisJob(
 	if globalTblStats == nil || !globalTblStats.IsEligibleForAnalysis() {
 		return nil
 	}
+	eff := f.effective(globalTblStats.PhysicalID)
+	if !eff.AutoAnalyze {
+		return nil
+	}
 
 	requestedVersion := f.sctx.GetSessionVars().AnalyzeVersion
 	versionMatches := f.partitionedTableAnalyzeVersionMatches(globalTblStats, partitionStats)
 
 	avgChange, avgSize, minLastAnalyzeDuration, partitionIDs := f.CalculateIndicatorsForPartitions(globalTblStats, partitionStats)
 	partitionIndexes := f.CheckNewlyAddedIndexesNeedAnalyzeForPartitionedTable(globalTblInfo, partitionStats)
+	if len(partitionIDs) > 0 && tooSoon(globalTblStats, eff, minLastAnalyzeDuration) {
+		partitionIDs = nil
+		f.markDeferred(globalTblStats.PhysicalID)
+	}
 
 	// No need to analyze.
 	// We perform a separate check because users may set the auto analyze ratio to 0,
@@ -186,10 +248,10 @@ func (f *AnalysisJobFactory) CalculateChangePercentage(tblStats *statistics.Tabl
 		return unanalyzedTableDefaultChangePercentage
 	}
 
-	// Auto analyze based on the change percentage is disabled.
-	// However, this check should not affect the analysis of indexes,
-	// as index analysis is still needed for query performance.
-	if f.autoAnalyzeRatio == 0 {
+	// PoC: the effective setting decides. A ratio of 0 and no cap disable the
+	// threshold trigger, but not the analysis of new indexes.
+	eff := f.effective(tblStats.PhysicalID)
+	if !eff.AutoAnalyze {
 		return 0
 	}
 
@@ -197,12 +259,20 @@ func (f *AnalysisJobFactory) CalculateChangePercentage(tblStats *statistics.Tabl
 	if histCnt := tblStats.GetAnalyzeRowCount(); histCnt > 0 {
 		tblCnt = histCnt
 	}
-	res := float64(tblStats.ModifyCount) / tblCnt
-	if res > f.autoAnalyzeRatio {
-		return res
+	threshold := eff.Threshold(tblCnt)
+	if math.IsInf(threshold, 1) {
+		return 0
 	}
-
-	return 0
+	modify := float64(tblStats.ModifyCount)
+	if modify <= threshold {
+		return 0
+	}
+	if vardef.PoCStatsOptPriority.Load() == "normalized" {
+		// Changes relative to the table's own threshold, scaled so that a table just at
+		// its threshold weighs as much as a default table just at the default ratio.
+		return modify / math.Max(threshold, 1) * vardef.DefAutoAnalyzeRatio
+	}
+	return modify / tblCnt
 }
 
 // CalculateTableSize calculates the size of the table.

@@ -496,6 +496,37 @@ func (s *SchemaChangeEvent) GetAddIndexInfo() (
 	return s.inner.TableInfo, s.inner.Indexes, s.inner.Analyzed
 }
 
+// NewAlterTableStatsSettingsEvent creates a PoC event for a changed table stats setting.
+func NewAlterTableStatsSettingsEvent(tableInfo *model.TableInfo) *SchemaChangeEvent {
+	return &SchemaChangeEvent{
+		inner: &jsonSchemaChangeEvent{
+			Tp:        model.ActionAlterTableStatsOptions,
+			TableInfo: tableInfo,
+		},
+	}
+}
+
+// GetAlterTableStatsSettingsInfo returns the table info of a PoC table stats settings event.
+func (s *SchemaChangeEvent) GetAlterTableStatsSettingsInfo() *model.TableInfo {
+	return s.inner.TableInfo
+}
+
+// NewModifySchemaStatsSettingsEvent creates a PoC event for a changed database stats setting.
+func NewModifySchemaStatsSettingsEvent(dbInfo *model.DBInfo) *SchemaChangeEvent {
+	return &SchemaChangeEvent{
+		inner: &jsonSchemaChangeEvent{
+			Tp:            model.ActionModifySchemaStatsSettings,
+			MiniDBInfo:    &MiniDBInfoForSchemaEvent{ID: dbInfo.ID, Name: dbInfo.Name},
+			StatsSettings: dbInfo.StatsSettings,
+		},
+	}
+}
+
+// GetModifySchemaStatsSettingsInfo returns the database ID and its new settings.
+func (s *SchemaChangeEvent) GetModifySchemaStatsSettingsInfo() (int64, *model.StatsSettings) {
+	return s.inner.MiniDBInfo.ID, s.inner.StatsSettings
+}
+
 // NewFlashbackClusterEvent creates a schema change event whose type is
 // ActionFlashbackCluster.
 func NewFlashbackClusterEvent() *SchemaChangeEvent {
@@ -586,6 +617,8 @@ type jsonSchemaChangeEvent struct {
 	Columns          []*model.ColumnInfo       `json:"columns,omitempty"`
 	Indexes          []*model.IndexInfo        `json:"indexes,omitempty"`
 	Analyzed         bool                      `json:"Analyzed,omitempty"`
+	// StatsSettings carries the PoC database stats settings.
+	StatsSettings *model.StatsSettings `json:"stats_settings,omitempty"`
 	// OldTableID4Partition is used to store the table ID when a table transitions from being partitioned to non-partitioned,
 	// or vice versa.
 	OldTableID4Partition int64 `json:"old_table_id_for_partition,omitempty"`

@@ -31,6 +31,7 @@ import (
 	"github.com/pingcap/tidb/pkg/session/syssession"
 	"github.com/pingcap/tidb/pkg/sessionctx"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
+	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/statsopt"
 	statslogutil "github.com/pingcap/tidb/pkg/statistics/handle/logutil"
 	"github.com/pingcap/tidb/pkg/statistics/handle/storage"
 	utilstats "github.com/pingcap/tidb/pkg/statistics/handle/util"
@@ -65,7 +66,7 @@ type TimeCostRecorderForTest interface {
 // 2. If forceDump is true, then return true.
 // 3. If the stats delta haven't been dumped in the past hour, then return true.
 // 4. If the table stats is pseudo or empty or `Modify Count / Table Count` exceeds the threshold.
-func (s *Tracker) needDumpStatsDelta(snapshotTableInfoGetter *utilstats.SnapshotTableInfoGetter, forceDump bool, id int64, item variable.TableDelta, currentTime time.Time) bool {
+func (s *Tracker) needDumpStatsDelta(is infoschema.InfoSchema, snapshotTableInfoGetter *utilstats.SnapshotTableInfoGetter, forceDump bool, id int64, item variable.TableDelta, currentTime time.Time) bool {
 	tableItem, ok := snapshotTableInfoGetter.TableItemByID(id)
 	if !ok {
 		return false
@@ -86,6 +87,10 @@ func (s *Tracker) needDumpStatsDelta(snapshotTableInfoGetter *utilstats.Snapshot
 	if !found || statsTable == nil || statsTable.RealtimeCount == 0 ||
 		float64(item.Count)/float64(statsTable.RealtimeCount) > DumpStatsDeltaRatio {
 		// Dump the stats when there are many modifications.
+		return true
+	}
+	// PoC: a table with a small absolute trigger must not wait for the ratio or the hourly dump.
+	if t := statsopt.DumpThreshold(is, id); t > 0 && item.Count >= t {
 		return true
 	}
 	return false
@@ -132,6 +137,9 @@ func (s *Tracker) DumpStatsDeltaToKV(forceDump bool, tableIDs ...int64) error {
 		err := utilstats.CallWithSCtx(s.pool.SPool(), func(sctx sessionctx.Context) error {
 			is := sctx.GetLatestInfoSchema().(infoschema.InfoSchema)
 			snapshotTableInfoGetter := utilstats.NewSnapshotTableInfoGetter(is)
+			if i == 0 {
+				statsopt.RefreshNodeView(sctx, is)
+			}
 			batchUpdates = make([]*storage.DeltaUpdate, 0, len(batchTableIDs))
 			// Collect all updates in the batch.
 			for _, id := range batchTableIDs {
@@ -141,7 +149,7 @@ func (s *Tracker) DumpStatsDeltaToKV(forceDump bool, tableIDs ...int64) error {
 					item.InitTime = batchStart
 					deltaMap[id] = item
 				}
-				needDump := s.needDumpStatsDelta(snapshotTableInfoGetter, forceDump, id, item, batchStart)
+				needDump := s.needDumpStatsDelta(is, snapshotTableInfoGetter, forceDump, id, item, batchStart)
 				if !needDump {
 					continue
 				}

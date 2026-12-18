@@ -26,6 +26,7 @@ import (
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
 	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/exec"
 	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/priorityqueue"
+	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/statsopt"
 	statslogutil "github.com/pingcap/tidb/pkg/statistics/handle/logutil"
 	statstypes "github.com/pingcap/tidb/pkg/statistics/handle/types"
 	statsutil "github.com/pingcap/tidb/pkg/statistics/handle/util"
@@ -203,6 +204,11 @@ func (r *Refresher) AnalyzeHighestPriorityTables(sctx sessionctx.Context) bool {
 // GetPriorityQueueSnapshot returns the stats priority queue.
 func (r *Refresher) GetPriorityQueueSnapshot() (statstypes.PriorityQueueSnapshot, error) {
 	return r.jobs.Snapshot()
+}
+
+// PoCSettingsStats returns the PoC refresh stats of the queue's settings view.
+func (r *Refresher) PoCSettingsStats() statsopt.RefreshStats {
+	return r.jobs.SettingsStats()
 }
 
 func (r *Refresher) setAutoAnalysisTimeWindow(

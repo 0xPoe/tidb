@@ -433,6 +433,16 @@ func buildActionSpecs() *[256]actionSpec {
 			cancelStep: statelessStep(onRollbackReorganizePartition),
 			needGC:     gcUnlessCancelled,
 		},
+		model.ActionAlterTableStatsOptions: {
+			runStep:    (*worker).onAlterTableStatsSettings,
+			cancelStep: cancelDirectly,
+			needGC:     noGC,
+		},
+		model.ActionModifySchemaStatsSettings: {
+			runStep:    (*worker).onModifySchemaStatsSettings,
+			cancelStep: cancelAtStateNone,
+			needGC:     noGC,
+		},
 		model.ActionAlterTTLInfo: {
 			runStep:    statelessStep(onTTLInfoChange),
 			cancelStep: cancelDirectly,

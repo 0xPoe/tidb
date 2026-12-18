@@ -1275,6 +1275,62 @@ var defaultSysVars = []*SysVar{
 		},
 	},
 	{
+		Scope: vardef.ScopeGlobal, Name: vardef.TiDBPoCAutoAnalyzeMaxChanges, Value: "0", Type: vardef.TypeInt, MinValue: 0, MaxValue: math.MaxInt64,
+		GetGlobal: func(_ context.Context, _ *SessionVars) (string, error) {
+			return strconv.FormatInt(vardef.PoCAutoAnalyzeMaxChanges.Load(), 10), nil
+		},
+		SetGlobal: func(_ context.Context, _ *SessionVars, val string) error {
+			vardef.PoCAutoAnalyzeMaxChanges.Store(TidbOptInt64(val, 0))
+			return nil
+		},
+	},
+	{
+		Scope: vardef.ScopeGlobal, Name: vardef.TiDBPoCAutoAnalyzeMinInterval, Value: "0", Type: vardef.TypeInt, MinValue: 0, MaxValue: math.MaxInt64,
+		GetGlobal: func(_ context.Context, _ *SessionVars) (string, error) {
+			return strconv.FormatInt(vardef.PoCAutoAnalyzeMinInterval.Load(), 10), nil
+		},
+		SetGlobal: func(_ context.Context, _ *SessionVars, val string) error {
+			vardef.PoCAutoAnalyzeMinInterval.Store(TidbOptInt64(val, 0))
+			return nil
+		},
+	},
+	{
+		Scope: vardef.ScopeGlobal, Name: vardef.TiDBPoCStatsOptSource, Value: "none", Type: vardef.TypeEnum,
+		PossibleValues: []string{"none", "ddl_resident", "ddl_event", "systable", "analyze_options", "hybrid"},
+		GetGlobal:      func(_ context.Context, _ *SessionVars) (string, error) { return vardef.PoCStatsOptSource.Load(), nil },
+		SetGlobal: func(_ context.Context, _ *SessionVars, val string) error {
+			vardef.PoCStatsOptSource.Store(strings.ToLower(val))
+			return nil
+		},
+	},
+	{
+		Scope: vardef.ScopeGlobal, Name: vardef.TiDBPoCStatsOptTrigger, Value: "or", Type: vardef.TypeEnum,
+		PossibleValues: []string{"or", "pg", "sqrt"},
+		GetGlobal:      func(_ context.Context, _ *SessionVars) (string, error) { return vardef.PoCStatsOptTrigger.Load(), nil },
+		SetGlobal: func(_ context.Context, _ *SessionVars, val string) error {
+			vardef.PoCStatsOptTrigger.Store(strings.ToLower(val))
+			return nil
+		},
+	},
+	{
+		Scope: vardef.ScopeGlobal, Name: vardef.TiDBPoCStatsOptPriority, Value: "raw", Type: vardef.TypeEnum,
+		PossibleValues: []string{"raw", "normalized"},
+		GetGlobal:      func(_ context.Context, _ *SessionVars) (string, error) { return vardef.PoCStatsOptPriority.Load(), nil },
+		SetGlobal: func(_ context.Context, _ *SessionVars, val string) error {
+			vardef.PoCStatsOptPriority.Store(strings.ToLower(val))
+			return nil
+		},
+	},
+	{
+		Scope: vardef.ScopeGlobal, Name: vardef.TiDBPoCStatsOptDump, Value: "default", Type: vardef.TypeEnum,
+		PossibleValues: []string{"default", "cap"},
+		GetGlobal:      func(_ context.Context, _ *SessionVars) (string, error) { return vardef.PoCStatsOptDump.Load(), nil },
+		SetGlobal: func(_ context.Context, _ *SessionVars, val string) error {
+			vardef.PoCStatsOptDump.Store(strings.ToLower(val))
+			return nil
+		},
+	},
+	{
 		Scope: vardef.ScopeGlobal, Name: vardef.TiDBEnableAutoAnalyze, Value: BoolToOnOff(vardef.DefTiDBEnableAutoAnalyze), Type: vardef.TypeBool,
 		GetGlobal: func(_ context.Context, s *SessionVars) (string, error) {
 			return BoolToOnOff(vardef.RunAutoAnalyze.Load()), nil

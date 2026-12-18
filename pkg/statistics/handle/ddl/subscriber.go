@@ -24,6 +24,7 @@ import (
 	"github.com/pingcap/tidb/pkg/sessionctx"
 	"github.com/pingcap/tidb/pkg/sessionctx/vardef"
 	"github.com/pingcap/tidb/pkg/sessionctx/variable"
+	"github.com/pingcap/tidb/pkg/statistics/handle/autoanalyze/statsopt"
 	"github.com/pingcap/tidb/pkg/statistics/handle/lockstats"
 	"github.com/pingcap/tidb/pkg/statistics/handle/logutil"
 	"github.com/pingcap/tidb/pkg/statistics/handle/storage"
@@ -59,6 +60,11 @@ func (h subscriber) handle(
 		}
 	case model.ActionTruncateTable:
 		newTableInfo, droppedTableInfo := change.GetTruncateTableInfo()
+		// PoC: a system table source keys settings by table ID, so TRUNCATE must move the row.
+		// This txn also marks the event as processed, so the move is not lost or repeated.
+		if err := statsopt.RekeyTable(sctx, droppedTableInfo.ID, newTableInfo.ID); err != nil {
+			return errors.Trace(err)
+		}
 		return errors.Trace(h.handleTruncateLikeEvent(ctx, sctx, newTableInfo, droppedTableInfo))
 	case model.ActionMViewRefreshOutOfPlaceCutover:
 		newTableInfo, droppedTableInfo := change.GetMViewRefreshOutOfPlaceCutoverInfo()
