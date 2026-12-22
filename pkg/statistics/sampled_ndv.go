@@ -19,7 +19,9 @@ import (
 
 	"github.com/pingcap/errors"
 	"github.com/pingcap/tidb/pkg/util/intest"
+	"github.com/pingcap/tidb/pkg/util/logutil"
 	"github.com/pingcap/tipb/go-tipb"
+	"go.uber.org/zap"
 )
 
 // ndvCounts holds the row counts that the estimate needs besides the sketch. The sketch
@@ -90,6 +92,22 @@ func (s *FMSketch) sampledNDV() int64 {
 	// The NDV cannot exceed the non-NULL rows. The limit on d does not ensure
 	// this, because samples includes the NULL rows.
 	return min(int64(estimate), notNullRows)
+}
+
+// logSampledNDV logs the GEE and HistoryMean estimates from the same sketch, so
+// that a test can compare the estimators without the noise of a second sample.
+func (s *FMSketch) logSampledNDV(id int64, isColumn bool) {
+	if !s.Sampled() || s.ndvCounts.samples == 0 {
+		return
+	}
+	counts := s.ndvCounts
+	d, f1, f2 := s.sampleFrequencies()
+	gee := math.Round(d + (math.Sqrt(float64(counts.rows)/float64(counts.samples))-1)*f1)
+	logutil.BgLogger().Info("sampled NDV estimates",
+		zap.Int64("histID", id), zap.Bool("isColumn", isColumn),
+		zap.Int64("rows", counts.rows), zap.Int64("samples", counts.samples), zap.Int64("nulls", counts.nulls),
+		zap.Uint64("mask", s.mask), zap.Float64("d", d), zap.Float64("f1", f1), zap.Float64("f2", f2),
+		zap.Int64("gee", min(int64(gee), counts.rows-counts.nulls)), zap.Int64("historyMean", s.sampledNDV()))
 }
 
 // sampleFrequencies returns d, the number of distinct values in the sample, and

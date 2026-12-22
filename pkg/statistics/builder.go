@@ -397,6 +397,7 @@ func BuildHistAndTopN(
 	}
 	count := collector.Count
 	ndv := collector.FMSketch.NDV()
+	collector.FMSketch.logSampledNDV(id, isColumn)
 	nullCount := collector.NullCount
 	// Unique values occur once per row, and no estimate exceeds the rows.
 	if collector.Unique || ndv > count {
