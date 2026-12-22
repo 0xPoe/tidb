@@ -22,7 +22,7 @@ import (
 	"github.com/pingcap/tipb/go-tipb"
 )
 
-// ndvCounts holds the row counts that GEE needs besides the sketch. The sketch
+// ndvCounts holds the row counts that the estimate needs besides the sketch. The sketch
 // outlives the collector that has them. Size does not affect NDV.
 type ndvCounts struct {
 	// rows is the number of visible rows in the scan, sampled or not.
@@ -77,31 +77,41 @@ func (s *FMSketch) NotNullRows() int64 {
 func (s *FMSketch) sampledNDV() int64 {
 	counts := s.ndvCounts
 	// TiKV sets the sample count even if it sampled no row. The sketch is then
-	// empty, and the division below would give NaN.
+	// empty, and the rate below would be 0.
 	if counts.samples == 0 {
 		return 0
 	}
+	d, f1, f2 := s.sampleFrequencies()
+	notNullRows := counts.rows - counts.nulls
+	// The rate for non-NULL rows is the same, because a random sample has the
+	// same NULL share as the table.
+	rate := float64(counts.samples) / float64(counts.rows)
+	estimate := math.Round(historyMean(float64(notNullRows), d, f1, f2, rate))
+	// The NDV cannot exceed the non-NULL rows. The limit on d does not ensure
+	// this, because samples includes the NULL rows.
+	return min(int64(estimate), notNullRows)
+}
+
+// sampleFrequencies returns d, the number of distinct values in the sample, and
+// f1 and f2, how many of them the sample has once and twice.
+func (s *FMSketch) sampleFrequencies() (d, f1, f2 float64) {
 	// A sketch over maxSize keeps about 1/weight of its hashes. weight times a
 	// kept count is thus an estimate, and it can exceed the true count.
 	weight := float64(s.mask + 1)
-	// d is the number of distinct values in the sample. It cannot exceed the
-	// number of sampled rows.
-	d := min(float64(counts.samples), weight*float64(len(s.hashset)))
-	singles := 0
+	singles, doubles := 0, 0
 	for _, count := range s.hashset {
-		if count == 1 {
+		switch count {
+		case 1:
 			singles++
+		case 2:
+			doubles++
 		}
 	}
-	// f1 is the number of values that the sample has once. They are a part of
-	// d, so f1 cannot exceed d.
-	f1 := min(d, weight*float64(singles))
-	// GEE scales by non-NULL rows over non-NULL sampled rows. A random sample
-	// has the same NULL share as the table, so that ratio is rows/samples.
-	estimate := math.Round(d + (math.Sqrt(float64(counts.rows)/float64(counts.samples))-1)*f1)
-	// The NDV cannot exceed the non-NULL rows. The limit on d does not ensure
-	// this, because samples includes the NULL rows.
-	return min(int64(estimate), counts.rows-counts.nulls)
+	// d cannot exceed the number of sampled rows, and f1 and f2 are parts of d.
+	d = min(float64(s.ndvCounts.samples), weight*float64(len(s.hashset)))
+	f1 = min(d, weight*float64(singles))
+	f2 = min(d-f1, weight*float64(doubles))
+	return d, f1, f2
 }
 
 // Sampled FM sketch envelope:

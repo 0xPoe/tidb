@@ -144,7 +144,7 @@ func SubTestSampledNDV() func(*testing.T) {
 			merged.MergeFMSketch(inputs[1])
 			// The count of hash 2 stops at 4.
 			require.Equal(t, map[uint64]uint8{1: 2, 2: 4, 3: 1, 4: 1, 5: 2}, merged.hashset)
-			require.Equal(t, int64(9), merged.NDV())
+			require.Equal(t, int64(6), merged.NDV())
 			require.Equal(t, int64(20), merged.ndvCounts.nulls)
 			require.Equal(t, int64(80+30*5+24), merged.MemoryUsage())
 			data, err := EncodeFMSketch(merged)
@@ -198,7 +198,7 @@ func SubTestSampledNDV() func(*testing.T) {
 			root.MergeFMSketch(sketch)
 		}
 		require.Equal(t, int64(130), root.ndvCounts.rows)
-		require.Equal(t, int64(9), root.NDV())
+		require.Equal(t, int64(6), root.NDV())
 
 		// Only a response that carries a sample count was sampled, even if empty.
 		zero := int64(0)
@@ -216,7 +216,19 @@ func SubTestSampledNDV() func(*testing.T) {
 		empty.MergeFMSketch(left)
 		require.Equal(t, int64(70), empty.ndvCounts.rows)
 		require.Equal(t, int64(6), empty.ndvCounts.samples)
-		require.Equal(t, int64(8), empty.NDV())
+		require.Equal(t, int64(7), empty.NDV())
+
+		// The expected values come from the reference implementation. The first
+		// case is a unique column, which GEE estimates as 223607.
+		for _, tc := range []struct{ rows, d, f1, f2, rate, want float64 }{
+			{1e6, 5e4, 5e4, 0, .05, 1e6},
+			{6e9, 5, 2, 0, .05, 14.948518777914718},
+			{6e9, 5, 0, 5, .05, 5},
+			{1e9, 3e7, 2e7, 6e6, .05, 93264102.25306271},
+			{1e9, 4e5, 1e3, 2e3, .1, 400305.78690084},
+		} {
+			require.InEpsilon(t, tc.want, historyMean(tc.rows, tc.d, tc.f1, tc.f2, tc.rate), 1e-9)
+		}
 
 		// The global merge keeps the scale of each partition's singletons,
 		// sqrt(400/100) = 2 and sqrt(900/100) = 3. A value seen in two

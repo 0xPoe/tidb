@@ -13,6 +13,7 @@ go_library(
         "estimate.go",
         "fmsketch.go",
         "histogram.go",
+        "history_mean.go",
         "index.go",
         "partition_ndv.go",
         "row_sampler.go",
