@@ -135,17 +135,18 @@ func SubTestFMSketchCoding() func(*testing.T) {
 
 func SubTestSampledNDV() func(*testing.T) {
 	return func(t *testing.T) {
-		left := newSampledFMSketch(&tipb.FMSketch{Hashset: []uint64{1, 3}, MultiHashset: []uint64{2}},
-			ndvCounts{rows: 50, samples: 5, nulls: 10})
-		right := newSampledFMSketch(&tipb.FMSketch{Hashset: []uint64{1, 4}},
-			ndvCounts{rows: 30, samples: 3, nulls: 10})
+		left := newSampledFMSketch(&tipb.FMSketch{Hashset: []uint64{1, 3}, TripleHashset: []uint64{2}},
+			ndvCounts{rows: 60, samples: 6, nulls: 10})
+		right := newSampledFMSketch(&tipb.FMSketch{Hashset: []uint64{1, 4}, DoubleHashset: []uint64{2, 5}},
+			ndvCounts{rows: 70, samples: 7, nulls: 10})
 		for _, inputs := range [][2]*FMSketch{{left, right}, {right, left}} {
 			merged := inputs[0].Copy()
 			merged.MergeFMSketch(inputs[1])
-			require.Equal(t, map[uint64]bool{1: true, 2: true, 3: false, 4: false}, merged.hashset)
-			require.Equal(t, int64(8), merged.NDV())
+			// The count of hash 2 stops at 4.
+			require.Equal(t, map[uint64]uint8{1: 2, 2: 4, 3: 1, 4: 1, 5: 2}, merged.hashset)
+			require.Equal(t, int64(9), merged.NDV())
 			require.Equal(t, int64(20), merged.ndvCounts.nulls)
-			require.Equal(t, int64(80+30*4+24), merged.MemoryUsage())
+			require.Equal(t, int64(80+30*5+24), merged.MemoryUsage())
 			data, err := EncodeFMSketch(merged)
 			require.NoError(t, err)
 			require.Error(t, new(tipb.FMSketch).Unmarshal(data))
@@ -196,8 +197,8 @@ func SubTestSampledNDV() func(*testing.T) {
 		for _, sketch := range []*FMSketch{left, NewFMSketch(MaxSketchSize), right} {
 			root.MergeFMSketch(sketch)
 		}
-		require.Equal(t, int64(80), root.ndvCounts.rows)
-		require.Equal(t, int64(8), root.NDV())
+		require.Equal(t, int64(130), root.ndvCounts.rows)
+		require.Equal(t, int64(9), root.NDV())
 
 		// Only a response that carries a sample count was sampled, even if empty.
 		zero := int64(0)
@@ -213,8 +214,8 @@ func SubTestSampledNDV() func(*testing.T) {
 		empty := newSampledFMSketch(&tipb.FMSketch{}, ndvCounts{rows: 10})
 		require.Equal(t, int64(0), empty.NDV())
 		empty.MergeFMSketch(left)
-		require.Equal(t, int64(60), empty.ndvCounts.rows)
-		require.Equal(t, int64(5), empty.ndvCounts.samples)
+		require.Equal(t, int64(70), empty.ndvCounts.rows)
+		require.Equal(t, int64(6), empty.ndvCounts.samples)
 		require.Equal(t, int64(8), empty.NDV())
 
 		// The global merge keeps the scale of each partition's singletons,

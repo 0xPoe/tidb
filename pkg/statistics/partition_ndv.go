@@ -60,8 +60,8 @@ func (m *PartitionNDVMerger) Merge(sketch *FMSketch) {
 		maps.DeleteFunc(m.distinctPerHash, func(h uint64, _ float64) bool { return h&m.sketch.mask != 0 })
 	}
 	scale := singletonScale(sketch)
-	for hash, repeated := range sketch.hashset {
-		if repeated {
+	for hash, count := range sketch.hashset {
+		if count > 1 {
 			m.insertHash(hash, 1)
 		} else {
 			m.insertHash(hash, scale)
@@ -104,8 +104,8 @@ func singletonScale(sketch *FMSketch) float64 {
 func (m *PartitionNDVMerger) initDistinctPerHash() {
 	m.distinctPerHash = make(map[uint64]float64, len(m.sketch.hashset))
 	scale := singletonScale(m.sketch)
-	for hash, repeated := range m.sketch.hashset {
-		if repeated {
+	for hash, count := range m.sketch.hashset {
+		if count > 1 {
 			m.distinctPerHash[hash] = 1
 		} else {
 			m.distinctPerHash[hash] = scale

@@ -755,5 +755,5 @@ func sampledFMSketch(t *testing.T, selected int64, hashes ...uint64) []byte {
 	wire, err := (&tipb.RowSampleCollector{Count: 10, NdvSampleCount: &selected,
 		NullCounts: []int64{3}, FmSketch: []*tipb.FMSketch{{Hashset: hashes}}}).Marshal()
 	require.NoError(t, err)
-	return append([]byte{0, 1}, wire...)
+	return append([]byte{0, 2}, wire...)
 }

@@ -39,15 +39,19 @@ func newSampledFMSketch(pb *tipb.FMSketch, counts ndvCounts) *FMSketch {
 	// pb comes from a decoded RowSampleCollector. Unmarshal allocates a message
 	// for each sketch entry, so pb is never nil.
 	intest.Assert(pb != nil, "protobuf of a sampled NDV sketch is nil")
+	hashesByCount := [maxSampleCount][]uint64{pb.Hashset, pb.DoubleHashset, pb.TripleHashset, pb.MultiHashset}
+	size := 0
+	for _, hashes := range hashesByCount {
+		size += len(hashes)
+	}
 	sketch := &FMSketch{
-		hashset: make(map[uint64]bool, len(pb.Hashset)+len(pb.MultiHashset)),
+		hashset: make(map[uint64]uint8, size),
 		mask:    pb.Mask, maxSize: MaxSketchSize, ndvCounts: &counts,
 	}
-	for _, hash := range pb.Hashset {
-		sketch.hashset[hash] = false
-	}
-	for _, hash := range pb.MultiHashset {
-		sketch.hashset[hash] = true
+	for i, hashes := range hashesByCount {
+		for _, hash := range hashes {
+			sketch.hashset[hash] = uint8(i + 1)
+		}
 	}
 	return sketch
 }
@@ -84,8 +88,8 @@ func (s *FMSketch) sampledNDV() int64 {
 	// number of sampled rows.
 	d := min(float64(counts.samples), weight*float64(len(s.hashset)))
 	singles := 0
-	for _, repeated := range s.hashset {
-		if !repeated {
+	for _, count := range s.hashset {
+		if count == 1 {
 			singles++
 		}
 	}
@@ -103,14 +107,15 @@ func (s *FMSketch) sampledNDV() int64 {
 // Sampled FM sketch envelope:
 //
 //	+-----------+------------+-----------------------------+
-//	| marker: 0 | version: 1 | RowSampleCollector protobuf |
+//	| marker: 0 | version: 2 | RowSampleCollector protobuf |
 //	+-----------+------------+-----------------------------+
 //	    1 byte      1 byte           variable length
 //
 // The zero marker is an invalid protobuf tag, so legacy decoders reject it.
+// Version 1 did not separate the hashes seen two, three and more times.
 const (
 	sampledFMSketchMarker     byte = 0
-	sampledFMSketchVersion    byte = 1
+	sampledFMSketchVersion    byte = 2
 	sampledFMSketchHeaderSize      = 2
 )
 

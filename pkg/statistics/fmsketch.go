@@ -37,6 +37,10 @@ var murmur3Pool = sync.Pool{
 // TODO: add this attribute to PB and persist it instead of using a fixed number(executor.maxSketchSize)
 const MaxSketchSize = 10000
 
+// maxSampleCount caps the count that a sketch of sampled rows keeps for a hash.
+// The NDV estimate needs the hashes seen exactly once and exactly twice.
+const maxSampleCount = 4
+
 // FMSketch (Flajolet-Martin Sketch) is a probabilistic data structure that estimates the count of unique elements in a stream.
 // It employs a hash function to convert each element into a binary number and then counts the trailing zeroes in each hashed value.
 // **This variant of the FM sketch uses a set to store unique hashed values and a binary mask to track the maximum number of trailing zeroes.**
@@ -54,9 +58,9 @@ const MaxSketchSize = 10000
 //  1. https://www.vldb.org/conf/2001/P541.pdf
 //  2. https://algo.inria.fr/flajolet/Publications/FlMa85.pdf
 type FMSketch struct {
-	// A set to store unique hashed values. The value is true only in a sketch
-	// of sampled rows, for a hash seen more than once.
-	hashset map[uint64]bool
+	// A set to store unique hashed values. In a sketch of sampled rows, the value
+	// is how many of them have the hash, at most maxSampleCount. Otherwise it is 1.
+	hashset map[uint64]uint8
 	// ndvCounts is set only in a sketch of sampled rows. A sketch is sampled if
 	// and only if ndvCounts is not nil.
 	ndvCounts *ndvCounts
@@ -72,7 +76,7 @@ type FMSketch struct {
 // NewFMSketch returns a new FM sketch.
 func NewFMSketch(maxSize int) *FMSketch {
 	return &FMSketch{
-		hashset: make(map[uint64]bool, maxSize),
+		hashset: make(map[uint64]uint8, maxSize),
 		maxSize: maxSize,
 	}
 }
@@ -112,12 +116,12 @@ func (s *FMSketch) NDV() int64 {
 
 // insertHashValue inserts a hashed value into the sketch.
 func (s *FMSketch) insertHashValue(hashVal uint64) {
-	s.mergeHashValue(hashVal, false)
+	s.mergeHashValue(hashVal, 1)
 }
 
 // mergeHashValue adds a hash from a source: a row, which has the hash one time, or a merged
-// sketch. repeated is true if the source saw the hash more than once.
-func (s *FMSketch) mergeHashValue(hashVal uint64, repeated bool) {
+// sketch. count is how many times the source saw the hash.
+func (s *FMSketch) mergeHashValue(hashVal uint64, count uint8) {
 	// If the hashed value is already covered by the mask, we can skip it.
 	// This is because the number of trailing zeroes in the hashed value is less than the mask.
 	if (hashVal & s.mask) != 0 {
@@ -125,16 +129,16 @@ func (s *FMSketch) mergeHashValue(hashVal uint64, repeated bool) {
 	}
 	// Do not skip this lookup in a sketch that is not sampled. Assigning to a hash that is
 	// already present costs two to three times the lookup, and it made merges about 35% slower.
-	alreadyRepeated, ok := s.hashset[hashVal]
+	kept, ok := s.hashset[hashVal]
 	if ok {
-		// A sampled sketch sees the hash again here, so the hash is now repeated.
-		if s.ndvCounts != nil && !alreadyRepeated {
-			s.hashset[hashVal] = true
+		// Only a sampled sketch counts how many times it sees the hash.
+		if s.ndvCounts != nil && kept < maxSampleCount {
+			s.hashset[hashVal] = min(maxSampleCount, kept+count)
 		}
 		return
 	}
-	// A new hash keeps the flag of its source.
-	s.hashset[hashVal] = repeated
+	// A new hash keeps the count of its source.
+	s.hashset[hashVal] = count
 	// We track the unique hashed values level by level to ensure a minimum count of distinct values at each level.
 	// This way, the final estimation is less likely to be skewed by outliers.
 	if len(s.hashset) > s.maxSize {
@@ -146,7 +150,7 @@ func (s *FMSketch) mergeHashValue(hashVal uint64, repeated bool) {
 }
 
 func (s *FMSketch) filterHashes() {
-	rejected := func(hash uint64, _ bool) bool { return hash&s.mask != 0 }
+	rejected := func(hash uint64, _ uint8) bool { return hash&s.mask != 0 }
 	maps.DeleteFunc(s.hashset, rejected)
 }
 
@@ -228,8 +232,8 @@ func (s *FMSketch) MergeFMSketch(rs *FMSketch) {
 		s.mask = rs.mask
 		s.filterHashes()
 	}
-	for key, repeated := range rs.hashset {
-		s.mergeHashValue(key, repeated)
+	for key, count := range rs.hashset {
+		s.mergeHashValue(key, count)
 	}
 }
 
@@ -238,13 +242,16 @@ func FMSketchToProto(s *FMSketch) *tipb.FMSketch {
 	protoSketch := new(tipb.FMSketch)
 	if s != nil {
 		protoSketch.Mask = s.mask
-		for val, repeated := range s.hashset {
-			// The hashset field of a sampled sketch has only the hashes seen once.
-			// The hashes seen more than once go to multi_hashset.
-			if repeated {
-				protoSketch.MultiHashset = append(protoSketch.MultiHashset, val)
-			} else {
+		for val, count := range s.hashset {
+			switch count {
+			case 1:
 				protoSketch.Hashset = append(protoSketch.Hashset, val)
+			case 2:
+				protoSketch.DoubleHashset = append(protoSketch.DoubleHashset, val)
+			case 3:
+				protoSketch.TripleHashset = append(protoSketch.TripleHashset, val)
+			default:
+				protoSketch.MultiHashset = append(protoSketch.MultiHashset, val)
 			}
 		}
 	}
@@ -257,11 +264,11 @@ func FMSketchFromProto(protoSketch *tipb.FMSketch) *FMSketch {
 		return nil
 	}
 	sketch := &FMSketch{
-		hashset: make(map[uint64]bool, len(protoSketch.Hashset)),
+		hashset: make(map[uint64]uint8, len(protoSketch.Hashset)),
 		mask:    protoSketch.Mask,
 	}
 	for _, val := range protoSketch.Hashset {
-		sketch.hashset[val] = false
+		sketch.hashset[val] = 1
 	}
 	return sketch
 }

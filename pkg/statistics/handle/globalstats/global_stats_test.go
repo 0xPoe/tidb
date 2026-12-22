@@ -1191,7 +1191,7 @@ func TestGlobalStatsSampledNDV(t *testing.T) {
 		wire, err := (&tipb.RowSampleCollector{Count: 10, NdvSampleCount: &selected,
 			NullCounts: []int64{3}, FmSketch: []*tipb.FMSketch{{Hashset: hashes}}}).Marshal()
 		require.NoError(t, err)
-		return append([]byte{0, 1}, wire...)
+		return append([]byte{0, 2}, wire...)
 	}
 	// fullSketch returns a saved full-input sketch with the given hashes.
 	fullSketch := func(mask uint64, hashes ...uint64) []byte {
